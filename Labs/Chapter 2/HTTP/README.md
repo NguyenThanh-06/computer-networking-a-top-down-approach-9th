@@ -23,7 +23,6 @@
 | IP Address | 127.0.0.1 |
 | Transport Protocol | TCP |
 | Server Port | 8000 |
-### 2.2. Network Topology
 
 ### 2.2. Network Topology
 
@@ -64,29 +63,41 @@ flowchart TB
 
 ### 3.1. HTTP Client-Server Communication
 
-Start a local HTTP server using Python:
+Perform the experiment in this order:
 
-```bash
-python -m http.server 8000 --bind 127.0.0.1
+1. Open a terminal in the folder containing `http.html`.
+2. Start the local HTTP server:
 
-```
+    ```bash
+    python -m http.server 8000 --bind 127.0.0.1
+    ```
 
-![alt text](image-3.png)
+    ![Python HTTP server listening on port 8000](http-server-running.png)
 
-Access the web page from the browser:
+    *Figure 1. Python HTTP server running on the loopback address.*
 
-```text
-http://127.0.0.1:8000/http.html
-```
-![alt text](image-1.png)
+3. In Wireshark, select the loopback interface and start capturing before generating requests.
+4. Open the page in a browser:
 
-Capture network traffic on the loopback interface
-using Wireshark and apply the display filter:
+    ```text
+    http://127.0.0.1:8000/http.html
+    ```
 
-```text
-tcp.port == 8000
-```
-![alt text](image-4.png)
+    ![HTTP page served from localhost](browser-http-page.png)
+
+    *Figure 2. The browser displays the page served from localhost.*
+
+5. Capture network traffic on the loopback interface using Wireshark and apply the display filter:
+
+    ```text
+    tcp.port == 8000
+    ```
+
+    ![Loopback HTTP traffic in Wireshark](wireshark-http-capture.png)
+
+    *Figure 3. TCP traffic captured on the loopback interface with port 8000 as the filter.*
+
+6. Stop the capture after the requests have completed.
 
 ### 3.2. HTTP GET Request
 
@@ -97,8 +108,10 @@ Wireshark display filter:
 http.request.method == "GET" && tcp.port == 8000
 ```
 
-![alt text](image-5.png)
-*Figure 5. HTTP GET request captured in Wireshark.*
+
+![HTTP GET request packets in Wireshark](wireshark-http-get.png)
+
+*Figure 4. HTTP GET requests captured with the Wireshark display filter.*
 
 The captured request line is:
 
@@ -111,22 +124,19 @@ GET /http.html HTTP/1.1
 | Method | `GET` | Requests a resource from the server |
 | Request URI | `/http.html` | Path of the requested resource |
 | HTTP Version | `HTTP/1.1` | HTTP protocol version |
-| Source Port | `56446` | Client-side TCP port |
+| Source Port | `57575` | Ephemeral client-side TCP port in this capture |
 | Destination Port | `8000` | Server listening port |
 
-The client sends an HTTP GET request to retrieve
-the resource `/http.html` from the local server.
-The communication takes place over a TCP connection
-through the loopback interface.
+The client sends an HTTP GET request to retrieve `/http.html` from the local server. The source port is dynamically assigned by the client and may differ in another capture; port `8000` is the server's listening port.
 
 ### 3.3. HTTP Response
 
 An HTTP response is a message returned by the server
 after receiving and processing an HTTP request.
 
-![alt text](image-8.png)
+![HTTP response details in Wireshark](wireshark-http-response.png)
 
-*Figure 6. HTTP response captured in Wireshark.*
+*Figure 5. HTTP response details, including the status line and response headers.*
 
 The HTTP response consists of three main components:
 
@@ -154,9 +164,9 @@ compare the captured HTTP responses:
 http.response && tcp.port == 8000
 ```
 
-![alt text](image-9.png)
+![HTTP status codes in Wireshark](wireshark-http-status-codes.png)
 
-*Figure 7. HTTP status codes captured in Wireshark.*
+*Figure 6. Successful, not-modified, and not-found HTTP responses in the capture.*
 
 | Status Code | Meaning | Client Behavior |
 | --- | --- | --- |
@@ -171,9 +181,9 @@ HTTP requests and responses.
 
 **Request Headers**
 
-![alt text](image-12.png)
+![HTTP request headers in Wireshark](wireshark-http-request-headers.png)
 
-*Figure 8. HTTP request headers.*
+*Figure 7. HTTP request headers inspected in Wireshark.*
 
 | Header | Description |
 | --- | --- |
@@ -185,9 +195,9 @@ HTTP requests and responses.
 
 **Response Headers**
 
-![alt text](image-13.png)
+![HTTP response headers in Wireshark](wireshark-http-response-headers.png)
 
-*Figure 9. HTTP response headers.*
+*Figure 8. HTTP response headers inspected in Wireshark.*
 
 | Header | Description |
 | --- | --- |
@@ -210,9 +220,9 @@ between the client and server:
 tcp.port == 57575 && tcp.port == 8000
 ```
 
-![alt text](image-14.png)
+![TCP connection with sequence and acknowledgment numbers](wireshark-tcp-seq-ack.png)
 
-*Figure 10. HTTP communication over a TCP connection.*
+*Figure 9. TCP handshake, HTTP data transfer, and connection termination with relative Seq/Ack values.*
 
 **TCP Connection Lifecycle**
 
@@ -235,6 +245,21 @@ and reassembled by Wireshark.
 
 This experiment demonstrates that a single HTTP message
 can be transmitted across multiple TCP segments.
+
+**Sequence and Acknowledgment Analysis**
+
+Wireshark displays relative sequence numbers for this connection. `Seq` identifies the sequence number of the first payload byte in a segment. `Ack` is cumulative: it identifies the next byte the receiver expects from the other endpoint. The SYN in each direction consumes one sequence number, which is why the first data byte is numbered `1`.
+
+| Packet | Direction | Seq | Ack | Payload | Interpretation |
+| --- | --- | ---: | ---: | ---: | --- |
+| 4 | Client → server | 1 | 1 | 758 bytes | Carries the GET request and its headers. |
+| 5 | Server → client | 1 | 759 | 0 bytes | Acknowledges the 758 client bytes, starting at Seq 1. |
+| 6 | Server → client | 1 | 759 | 182 bytes | First part of the HTTP response. |
+| 7 | Client → server | 759 | 183 | 0 bytes | Acknowledges the first 182 response bytes. |
+| 8 | Server → client | 183 | 759 | 106 bytes | Continues the response at the next sequence number. |
+| 9 | Client → server | 759 | 289 | 0 bytes | Acknowledges all 288 response bytes (182 + 106). |
+
+For example, packet 6 starts at server Seq `1` and carries 182 bytes, so the next server byte is Seq `183`. The client's Ack `183` confirms receipt through byte `182`. After packet 8 adds 106 bytes, the next expected byte is `289`, reflected in packet 9's Ack. This illustrates TCP's cumulative acknowledgments and ordered byte stream.
 
 HTTP defines the structure and meaning of application
 messages, while TCP ensures reliable and ordered
